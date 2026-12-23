@@ -1120,7 +1120,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                   ),
                                   const Text(
                                     'Name, Phone Number & Email ID across all logins',
-                                    style: TextStyle(fontSize: 11.5, color: NandhiColors.textSlate),
+                                    style: TextStyle(fontSize: 11.5, color: NandhiColors.textSecondary),
                                   ),
                                 ],
                               ),
