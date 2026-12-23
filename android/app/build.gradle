@@ -1,0 +1,203 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    id "com.android.application"
+    id "kotlin-android"
+    id "dev.flutter.flutter-gradle-plugin"
+    id "com.google.gms.google-services"
+}
+
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file('local.properties')
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.withReader('UTF-8') { reader ->
+        localProperties.load(reader)
+    }
+}
+
+def flutterVersionCode = localProperties.getProperty('flutter.versionCode')
+if (flutterVersionCode == null) {
+    // Play requires every upload to have a higher versionCode; CI run number keeps it increasing.
+    flutterVersionCode = System.getenv('GITHUB_RUN_NUMBER') ?: '2'
+}
+
+def flutterVersionName = localProperties.getProperty('flutter.versionName')
+if (flutterVersionName == null) {
+    flutterVersionName = '2.0.0'
+}
+
+// Play Store Release Signing (loads key.properties or CI environment variables if provided)
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('key.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withReader('UTF-8') { reader ->
+        keystoreProperties.load(reader)
+    }
+}
+def releaseStoreFilePath = keystoreProperties.getProperty('storeFile') ?: System.getenv('KEYSTORE_PATH')
+def releaseStoreFile = releaseStoreFilePath ? file(releaseStoreFilePath) : null
+def hasReleaseKeystore = releaseStoreFile != null && releaseStoreFile.exists()
+// Set REQUIRE_RELEASE_SIGNING=true in the Play-upload workflow to make a missing keystore fail the build
+// (a debug-signed bundle is rejected by Google Play). Left unset, CI test builds still succeed.
+def requireReleaseSigning = (System.getenv('REQUIRE_RELEASE_SIGNING') ?: 'false').toBoolean()
+if (!hasReleaseKeystore) {
+    if (requireReleaseSigning) {
+        throw new GradleException('Release keystore not found. Set KEYSTORE_PATH/STORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD or key.properties before building a Play Store release.')
+    } else {
+        logger.warn('WARNING: release keystore not found - this build is debug-signed and CANNOT be uploaded to Google Play.')
+    }
+}
+
+// Ensure google-services.json exists even when CI checkouts omit Firebase credential filenames
+def googleServicesFile = file('google-services.json')
+if (!googleServicesFile.exists()) {
+    def rootGoogleServicesFile = rootProject.file('../../app/google-services.json')
+    def firebaseConfigAsset = file('../../assets/firebase_config.json')
+    if (rootGoogleServicesFile.exists()) {
+        googleServicesFile.write(rootGoogleServicesFile.getText('UTF-8'), 'UTF-8')
+    } else if (firebaseConfigAsset.exists()) {
+        def cfg = new groovy.json.JsonSlurper().parse(firebaseConfigAsset, 'UTF-8')
+        def pkgName = 'com.kenvira.nandhiapp'
+        def oauthClients = []
+        if (cfg.webClientId) {
+            oauthClients << [client_id: cfg.webClientId.toString(), client_type: 3]
+        }
+        def otherClients = []
+        if (cfg.webClientId) {
+            otherClients << [client_id: cfg.webClientId.toString(), client_type: 3]
+        }
+        if (cfg.iosClientId) {
+            otherClients << [
+                client_id: cfg.iosClientId.toString(),
+                client_type: 2,
+                ios_info: [bundle_id: pkgName]
+            ]
+        }
+        def payload = [
+            project_info: [
+                project_number: (cfg.projectNumber ?: '').toString(),
+                project_id: (cfg.projectId ?: '').toString(),
+                storage_bucket: (cfg.storageBucket ?: '').toString()
+            ],
+            client: [
+                [
+                    client_info: [
+                        mobilesdk_app_id: (cfg.androidAppId ?: '').toString(),
+                        android_client_info: [package_name: pkgName]
+                    ],
+                    oauth_client: oauthClients,
+                    api_key: [
+                        [current_key: (cfg.apiKey ?: '').toString()]
+                    ],
+                    services: [
+                        appinvite_service: [
+                            other_platform_oauth_client: otherClients
+                        ]
+                    ]
+                ]
+            ],
+            configuration_version: '1'
+        ]
+        googleServicesFile.write(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(payload)), 'UTF-8')
+    }
+}
+
+android {
+    namespace = "com.kenvira.nandhiapp"
+    compileSdk = Math.max(flutter.compileSdkVersion, 35)
+    ndkVersion = flutter.ndkVersion
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main.java.srcDirs += 'src/main/kotlin'
+    }
+
+    defaultConfig {
+        applicationId = "com.kenvira.nandhiapp"
+        minSdk = Math.max(flutter.minSdkVersion, 24)
+        targetSdk = Math.max(flutter.targetSdkVersion, 36)
+        versionCode = flutterVersionCode.toInteger()
+        versionName = flutterVersionName
+        resourceConfigurations += ["en"]
+        if (!(project.findProperty('split-per-abi')?.toString()?.toBoolean() ?: false)) {
+            ndk {
+                abiFilters "armeabi-v7a", "arm64-v8a"
+            }
+        }
+    }
+
+    bundle {
+        abi { enableSplit = true }
+        density { enableSplit = true }
+        language { enableSplit = true }
+    }
+
+    packaging {
+        resources {
+            excludes += [
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.txt",
+                "META-INF/LICENSE.md",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.txt",
+                "META-INF/NOTICE.md",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/*.version",
+                "META-INF/proguard/*",
+                "META-INF/com.android.tools/**",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+                "google/**/*.proto",
+                "client_analytics.proto",
+                "messaging_event*.proto",
+                "firebase-*.properties",
+                "play-services-*.properties",
+                "transport-*.properties",
+                "core-common.properties"
+            ]
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            release {
+                storeFile = releaseStoreFile
+                storePassword = keystoreProperties.getProperty('storePassword') ?: System.getenv('STORE_PASSWORD')
+                keyAlias = keystoreProperties.getProperty('keyAlias') ?: System.getenv('KEY_ALIAS') ?: 'upload'
+                keyPassword = keystoreProperties.getProperty('keyPassword') ?: System.getenv('KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            ndk {
+                debugSymbolLevel = 'SYMBOL_TABLE'
+            }
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig = hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+flutter {
+    source '../..'
+}
+
+dependencies {
+    implementation "androidx.core:core-ktx:1.15.0"
+}
